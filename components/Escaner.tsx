@@ -11,6 +11,11 @@ interface Props {
 
 const ID_CAMARA = "lector-camara";
 
+function esIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 /**
  * Un solo componente atiende las dos formas de "escanear" que pidio Lucila:
  * - Lector USB en PC: se comporta como un teclado, asi que alcanza con un
@@ -146,6 +151,74 @@ export default function Escaner({ onScan, bloqueado = false, onDesbloquear }: Pr
   useEffect(() => {
     if (!camaraActiva) return;
     let cancelado = false;
+
+    // iPhone/iPad (2026-12-08): html5-qrcode lee mal los codigos de barras en iOS (decodifica
+    // un recuadro chico y reducido, y iOS no tiene el lector nativo de barras). Ahi se usa
+    // @zxing/library sobre el cuadro completo de video en alta resolucion. En Android/PC
+    // sigue todo exactamente igual que antes (html5-qrcode).
+    if (esIOS()) {
+      let lectorZxing: any = null;
+      (async () => {
+        try {
+          const Z = await import("@zxing/library");
+          if (cancelado) return;
+          const contenedor = document.getElementById(ID_CAMARA);
+          if (!contenedor) return;
+          contenedor.innerHTML = "";
+          const video = document.createElement("video");
+          video.setAttribute("playsinline", "true");
+          video.setAttribute("muted", "true");
+          video.muted = true;
+          video.style.width = "100%";
+          video.style.display = "block";
+          video.style.maxHeight = "340px";
+          video.style.objectFit = "cover";
+          contenedor.style.position = "relative";
+          contenedor.appendChild(video);
+          // Linea roja de guia al medio, para apuntar el codigo.
+          const guia = document.createElement("div");
+          guia.style.cssText =
+            "position:absolute;left:8%;right:8%;top:50%;height:2px;background:rgba(239,68,68,.85);pointer-events:none;";
+          contenedor.appendChild(guia);
+
+          const hints = new Map();
+          hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+            Z.BarcodeFormat.EAN_13,
+            Z.BarcodeFormat.EAN_8,
+            Z.BarcodeFormat.UPC_A,
+            Z.BarcodeFormat.UPC_E,
+            Z.BarcodeFormat.CODE_128,
+            Z.BarcodeFormat.CODE_39,
+          ]);
+          hints.set(Z.DecodeHintType.TRY_HARDER, true);
+          lectorZxing = new Z.BrowserMultiFormatReader(hints, 120);
+          await lectorZxing.decodeFromConstraints(
+            { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+            video,
+            (resultado: any) => {
+              if (resultado) emitirCodigo(resultado.getText());
+            }
+          );
+        } catch (err) {
+          console.error(err);
+          if (!cancelado) {
+            setErrorCamara(
+              "No se pudo abrir la cámara. Revisá los permisos de Safari (Ajustes > Safari > Cámara) y abrí la app directamente desde Safari, no desde WhatsApp u otra app."
+            );
+            setCamaraActiva(false);
+          }
+        }
+      })();
+      return () => {
+        cancelado = true;
+        try {
+          lectorZxing?.reset();
+        } catch {}
+        const c = document.getElementById(ID_CAMARA);
+        if (c) c.innerHTML = "";
+        setTimeout(() => inputRef.current?.focus(), 50);
+      };
+    }
 
     (async () => {
       try {
