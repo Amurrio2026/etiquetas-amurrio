@@ -20,6 +20,7 @@
     "resend": "3.4.0",
     "googleapis": "140.0.1",
     "html5-qrcode": "2.3.8",
+    "@zxing/library": "0.21.3",
     "papaparse": "5.4.1",
     "xlsx": "0.18.5"
   },
