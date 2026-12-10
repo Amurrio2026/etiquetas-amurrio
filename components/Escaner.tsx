@@ -154,10 +154,12 @@ export default function Escaner({ onScan, bloqueado = false, onDesbloquear }: Pr
 
     // iPhone/iPad (2026-12-08): html5-qrcode lee mal los codigos de barras en iOS (decodifica
     // un recuadro chico y reducido, y iOS no tiene el lector nativo de barras). Ahi se usa
-    // @zxing/library sobre el cuadro completo de video en alta resolucion. En Android/PC
+    // @zxing/library con un ciclo propio: cada ~100 ms toma un cuadro del video (reducido a
+    // max. 1280 px de ancho para no trabar el celular) y lo decodifica. En Android/PC
     // sigue todo exactamente igual que antes (html5-qrcode).
     if (esIOS()) {
-      let lectorZxing: any = null;
+      let stream: MediaStream | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       (async () => {
         try {
           const Z = await import("@zxing/library");
@@ -173,13 +175,22 @@ export default function Escaner({ onScan, bloqueado = false, onDesbloquear }: Pr
           video.style.display = "block";
           video.style.maxHeight = "340px";
           video.style.objectFit = "cover";
-          contenedor.style.position = "relative";
           contenedor.appendChild(video);
-          // Linea roja de guia al medio, para apuntar el codigo.
-          const guia = document.createElement("div");
-          guia.style.cssText =
-            "position:absolute;left:8%;right:8%;top:50%;height:2px;background:rgba(239,68,68,.85);pointer-events:none;";
-          contenedor.appendChild(guia);
+
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          });
+          if (cancelado) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          // Enfoque continuo si el telefono lo permite (si no, se ignora).
+          try {
+            await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: "continuous" } as any] });
+          } catch {}
+          video.srcObject = stream;
+          await video.play();
 
           const hints = new Map();
           hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
@@ -191,14 +202,32 @@ export default function Escaner({ onScan, bloqueado = false, onDesbloquear }: Pr
             Z.BarcodeFormat.CODE_39,
           ]);
           hints.set(Z.DecodeHintType.TRY_HARDER, true);
-          lectorZxing = new Z.BrowserMultiFormatReader(hints, 120);
-          await lectorZxing.decodeFromConstraints(
-            { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
-            video,
-            (resultado: any) => {
-              if (resultado) emitirCodigo(resultado.getText());
+          const lector = new Z.MultiFormatReader();
+          lector.setHints(hints);
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d", { willReadFrequently: true } as any) as CanvasRenderingContext2D | null;
+
+          const ciclo = () => {
+            if (cancelado) return;
+            try {
+              const vw = video.videoWidth;
+              const vh = video.videoHeight;
+              if (ctx && vw > 0 && vh > 0) {
+                const escala = Math.min(1, 1280 / vw);
+                canvas.width = Math.round(vw * escala);
+                canvas.height = Math.round(vh * escala);
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const fuente = new Z.HTMLCanvasElementLuminanceSource(canvas);
+                const bitmap = new Z.BinaryBitmap(new Z.HybridBinarizer(fuente));
+                const resultado = lector.decode(bitmap);
+                if (resultado) emitirCodigo(resultado.getText());
+              }
+            } catch {
+              // No encontro un codigo en este cuadro (lo normal mientras enfoca): se sigue intentando.
             }
-          );
+            timer = setTimeout(ciclo, 100);
+          };
+          ciclo();
         } catch (err) {
           console.error(err);
           if (!cancelado) {
@@ -211,8 +240,9 @@ export default function Escaner({ onScan, bloqueado = false, onDesbloquear }: Pr
       })();
       return () => {
         cancelado = true;
+        if (timer) clearTimeout(timer);
         try {
-          lectorZxing?.reset();
+          stream?.getTracks().forEach((t) => t.stop());
         } catch {}
         const c = document.getElementById(ID_CAMARA);
         if (c) c.innerHTML = "";
