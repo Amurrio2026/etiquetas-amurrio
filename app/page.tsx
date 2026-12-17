@@ -16,6 +16,29 @@ function formatearPrecio(v: number | null): string {
   return v === null ? "sin precio cargado" : `$${Math.round(v).toLocaleString("es-AR")}`;
 }
 
+const sinAcentos = (t: string) =>
+  t
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+
+/**
+ * Formato de hoja que se selecciona solo para cada sucursal (se puede cambiar a mano):
+ * - Casa Moda (todas): A4 6x3,5 cm - Casa Moda
+ * - Grand Bazaar: Ramos = A4 6x3,5 cm - Grand Bazaar; Quilmes, Moron, San Miguel y Cabildo = A4 2 columnas x 5 filas.
+ * Para otras sucursales no definidas devuelve null (queda el primer formato de la lista).
+ */
+function formatoPredeterminadoId(s: Sucursal): string | null {
+  if (s.marca === "Casa Moda") return "a4-6x35-cm";
+  if (s.marca === "Grand Bazaar") {
+    const n = sinAcentos(s.nombre);
+    if (n === "ramos") return "a4-6x35-gb";
+    if (["quilmes", "moron", "sanmiguel", "cabildo"].includes(n)) return "a4-2x5";
+  }
+  return null;
+}
+
 /** Beep corto de confirmacion: uno agudo = agregado; dos graves = ya estaba cargado. */
 function sonarBeep(repetido: boolean) {
   try {
@@ -122,6 +145,16 @@ export default function Home() {
       setFormatoId(formatosDisponibles[0].id);
     }
   }, [formatosDisponibles, formatoId]);
+
+  // Formato de hoja predeterminado segun la sucursal (2026-12-17, pedido de Lucila): se
+  // selecciona solo al elegir la sucursal (o al cargar la pagina), pero se puede cambiar a mano.
+  useEffect(() => {
+    if (!sucursalActual || formatosDisponibles.length === 0) return;
+    const id = formatoPredeterminadoId(sucursalActual);
+    if (id && formatosDisponibles.some((f) => f.id === id)) setFormatoId(id);
+    // Solo al cambiar de sucursal o cuando terminan de cargar los formatos (no al elegir a mano).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sucursalCodigo, formatos]);
 
   function cambiarModo(nuevo: Modo) {
     setModo(nuevo);
