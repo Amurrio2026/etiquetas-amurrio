@@ -13,9 +13,12 @@ const conPrecioUnico = (s: Sucursal): Sucursal => ({ ...s, precioUnico: esPrecio
  */
 const MARCAS_ACTIVAS = ["Grand Bazaar", "Casa Moda"];
 
+/** Sucursales que no se ofrecen en el desplegable (2026-12-17: "Sucursal Nueva" es un placeholder). */
+const esSucursalNueva = (s: { nombre: string }) => s.nombre.trim().toLowerCase() === "sucursal nueva";
+
 export async function listarSucursalesActivas(): Promise<Sucursal[]> {
   if (!tieneBaseReal()) {
-    return SUCURSALES_MOCK.filter((s) => MARCAS_ACTIVAS.includes(s.marca)).map(conPrecioUnico);
+    return SUCURSALES_MOCK.filter((s) => MARCAS_ACTIVAS.includes(s.marca) && !esSucursalNueva(s)).map(conPrecioUnico);
   }
 
   const pool = getPool()!;
@@ -28,12 +31,14 @@ export async function listarSucursalesActivas(): Promise<Sucursal[]> {
     [MARCAS_ACTIVAS]
   );
 
-  return rows.map((r) =>
-    conPrecioUnico({
-      codigoSucursal: r.codigo_sucursal,
-      nombre: r.nombre,
-      marca: r.marca,
-      email: r.email,
-    })
-  );
+  return rows
+    .filter((r) => !esSucursalNueva(r))
+    .map((r) =>
+      conPrecioUnico({
+        codigoSucursal: r.codigo_sucursal,
+        nombre: r.nombre,
+        marca: r.marca,
+        email: r.email,
+      })
+    );
 }
